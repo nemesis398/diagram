@@ -71,6 +71,9 @@ private plugin adds its own palette by shipping
 `diagram-profiles/<name>.json` at its root. A missing or broken profile falls
 back to `catppuccin` with a warning.
 
+The `catppuccin` palette uses the Latte colors of
+[Catppuccin](https://github.com/catppuccin/catppuccin).
+
 ## Tests
 
 ```bash

@@ -71,13 +71,14 @@ Write the model to a file in a scratch folder, never into the vault:
 python3 "${CLAUDE_SKILL_DIR}/scripts/diagram.py" build model.json "Name.excalidraw.md" --profile catppuccin
 ```
 
-Exit 2 means the model was refused; the message names each field. Fix the
-model and build again.
+Exit 2 means the model was refused; the message names each field. A text with
+a line break, a control character or a `^` after a space is refused as well,
+because it could forge a line of the file. Fix the model and build again.
 
 `--profile` picks the palette. `catppuccin` ships with this skill. Any other
-name is looked up as `diagram-profiles/<name>.json` in the folders of
-`DIAGRAM_PROFILES`, then in the installed Claude Code plugins, so a private
-plugin can add its own palette. When the profile is missing or broken, the
+name is looked up as `<name>.json` in the folders listed in
+`DIAGRAM_PROFILES`, then as `diagram-profiles/<name>.json` in the installed
+Claude Code plugins, so a private plugin can add its own palette. When the profile is missing or broken, the
 build prints a warning and uses `catppuccin`; tell the user about that warning
 instead of passing the diagram off as done in their palette.
 
@@ -107,6 +108,17 @@ Exit 3 means `rsvg-convert` is missing. Install librsvg (NixOS:
 `nix shell nixpkgs#librsvg`; Debian or Ubuntu: `apt install librsvg2-bin`;
 macOS: `brew install librsvg`) or set `DIAGRAM_RSVG` to the binary. Without
 a render the diagram is not done; say so.
+
+Exit 4 means `rsvg-convert` is there but failed on this drawing. Installing
+librsvg does not help: read the message it printed, and tell the user the
+diagram was not looked at. Exit 2 from `render` means the file is not a
+drawing the renderer can draw, such as a compressed drawing or one with a
+color or a number it does not accept.
+
+In a chat, without a disk or without `rsvg-convert` on the machine, build and
+render in the code-execution sandbox when it has `rsvg-convert` or can
+install librsvg there. Otherwise, hand over the file and say that the diagram
+was not looked at.
 
 The render draws clean strokes instead of Excalidraw's hand-drawn ones, and
 its font metrics are close to Obsidian's but not identical. Positions, sizes,
