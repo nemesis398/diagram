@@ -1,0 +1,1 @@
+{"kind": "flow", "title": "How a change reaches production", "caption": "Every change passes review before anything is deployed.", "steps": ["Branch from main", "Open a pull request", "Review and tests pass", "Merge to main", "Deploy with one command"]}

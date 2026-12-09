@@ -1,0 +1,18 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "diagram",
+  "owner": {
+    "name": "nemesis398",
+    "url": "https://github.com/nemesis398"
+  },
+  "metadata": {
+    "description": "The diagram skill for Claude Code, as a marketplace of one."
+  },
+  "plugins": [
+    {
+      "name": "diagram",
+      "source": "./",
+      "description": "One idea per Excalidraw diagram, in six kinds, rendered and checked before it is done."
+    }
+  ]
+}

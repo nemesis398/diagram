@@ -1,0 +1,12 @@
+{
+  "name": "catppuccin",
+  "description": "Catppuccin Latte: light background, soft tinted fills, readable dark text.",
+  "font_family": 2,
+  "background": "#eff1f5",
+  "text": "#4c4f69",
+  "muted": "#6c6f85",
+  "line": "#7c7f93",
+  "accents": ["#1e66f5", "#8839ef", "#179299", "#fe640b", "#40a02b", "#d20f39", "#df8e1d", "#ea76cb"],
+  "tint": 0.2,
+  "roles": {"primary": 0, "secondary": 1, "before": 5, "after": 4}
+}

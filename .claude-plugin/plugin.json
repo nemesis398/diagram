@@ -1,0 +1,19 @@
+{
+  "$schema": "https://anthropic.com/claude-code/plugin.schema.json",
+  "name": "diagram",
+  "version": "0.1.0",
+  "description": "Draws one idea per diagram as an Excalidraw file for Obsidian, in six kinds and a named palette, and renders and checks every diagram before it reports it done.",
+  "author": {
+    "name": "nemesis398",
+    "url": "https://github.com/nemesis398"
+  },
+  "homepage": "https://github.com/nemesis398/diagram",
+  "repository": "https://github.com/nemesis398/diagram",
+  "license": "MIT",
+  "keywords": [
+    "obsidian",
+    "excalidraw",
+    "diagram",
+    "visualization"
+  ]
+}
