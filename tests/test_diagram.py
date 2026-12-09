@@ -178,6 +178,54 @@ class ProfileTest(unittest.TestCase):
         self.assertIn("#111111", strokes)
 
 
+def _el(**kw):
+    base = {"id": "x", "type": "rectangle", "x": 0, "y": 0, "width": 100, "height": 50}
+    return dict(base, **kw)
+
+
+def _txt(id, text, **kw):
+    return _el(id=id, type="text", text=text, fontSize=20, textAlign="center",
+               width=100, height=25, **kw)
+
+
+class CheckTest(unittest.TestCase):
+    def test_overflow_and_overlap_are_reported(self):
+        import render
+        scene = {"elements": [
+            _el(id="a", x=0, y=0, width=60, height=40),
+            _txt("ta", "A very long label that cannot fit", containerId="a"),
+            _el(id="b", x=500, y=0),
+            _el(id="c", x=520, y=10),
+        ]}
+        out = render.check(scene)
+        self.assertTrue(any(l.startswith("overflow:") for l in out), out)
+        self.assertTrue(any(l.startswith("overlap:") for l in out), out)
+
+    def test_clean_scene_reports_nothing(self):
+        import render
+        scene = {"elements": [_el(id="a", width=200, height=60),
+                              _txt("ta", "Hi", containerId="a"),
+                              _el(id="b", x=400)]}
+        self.assertEqual(render.check(scene), [])
+
+
+class ProfileVersionTest(unittest.TestCase):
+    def test_highest_version_wins_numerically(self):
+        import diagram
+        with tempfile.TemporaryDirectory() as d:
+            for v in ("1.9.0", "1.10.0"):
+                f = Path(d) / ".claude" / "plugins" / "cache" / "m" / "p" / v / "diagram-profiles"
+                f.mkdir(parents=True)
+                (f / "zz.json").write_text("{}")
+            old = os.environ.get("HOME")
+            os.environ["HOME"] = d
+            try:
+                got = diagram.find_profile("zz")
+            finally:
+                os.environ["HOME"] = old
+            self.assertEqual(got.parent.parent.name, "1.10.0")
+
+
 @unittest.skipUnless(os.environ.get("DIAGRAM_RSVG") or shutil.which("rsvg-convert"),
                      "rsvg-convert not installed")
 class RenderTest(unittest.TestCase):
@@ -195,7 +243,8 @@ class RenderTest(unittest.TestCase):
                     self.assertEqual(head[:8], b"\x89PNG\r\n\x1a\n")
                     width = int.from_bytes(head[16:20], "big")
                     self.assertGreater(width, 300)
-                    self.assertNotIn("overlap", res.stderr)
+                    for word in ("overlap", "overflow", "broken"):
+                        self.assertNotIn(word, res.stderr)
 
 
 if __name__ == "__main__":

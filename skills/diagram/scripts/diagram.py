@@ -113,8 +113,17 @@ def find_profile(name):
         if (Path(d) / f"{name}.json").is_file():
             return Path(d) / f"{name}.json"
     root = Path.home() / ".claude" / "plugins"
-    hits = sorted(p for g in PLUGIN_GLOBS for p in root.glob(f"{g}/{name}.json"))
-    return hits[-1] if hits else None
+    hits = [p for g in PLUGIN_GLOBS for p in root.glob(f"{g}/{name}.json")]
+    return max(hits, key=_plugin_rank) if hits else None
+
+
+def _plugin_rank(path):
+    """Highest version wins; a version folder that is not numbers ranks by age."""
+    try:
+        ver = tuple(int(x) for x in path.parent.parent.name.split("."))
+    except ValueError:
+        ver = None
+    return (ver is not None, ver or (), path.stat().st_mtime)
 
 
 def load_profile(name):
