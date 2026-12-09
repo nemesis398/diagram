@@ -8,7 +8,6 @@ so every id here is exactly eight letters and digits.
 
 import hashlib
 import json
-import re
 
 ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 LINE_HEIGHT = 1.25
@@ -160,8 +159,17 @@ def to_markdown(scene):
 
 
 def read_drawing(text):
-    """Return the drawing dict from an .excalidraw.md written by to_markdown."""
-    m = re.search(r"\n## Drawing\n```json\n(.*?)\n```", text, re.S)
-    if not m:
+    """Return the drawing dict from an .excalidraw.md written by to_markdown.
+
+    to_markdown writes the drawing last, so the last block is the real one even
+    if a text above it happens to read like a block.
+    """
+    head = "\n## Drawing\n```json\n"
+    start = text.rfind(head)
+    end = text.find("\n```", start + len(head)) if start >= 0 else -1
+    if end < 0:
         raise ValueError("no uncompressed '## Drawing' json block; decompress the file in Obsidian first")
-    return json.loads(m.group(1))
+    try:
+        return json.loads(text[start + len(head):end])
+    except ValueError as exc:
+        raise ValueError(f"the '## Drawing' block is not valid JSON ({exc})") from exc

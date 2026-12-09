@@ -226,6 +226,170 @@ class ProfileVersionTest(unittest.TestCase):
             self.assertEqual(got.parent.parent.name, "1.10.0")
 
 
+class ForgeTest(unittest.TestCase):
+    """Text that could forge a line of the file is refused, in every text field."""
+
+    def refused(self, model, needle):
+        with tempfile.TemporaryDirectory() as d:
+            src = Path(d) / "m.json"
+            src.write_text(json.dumps(model), encoding="utf-8")
+            out = Path(d) / "o.excalidraw.md"
+            res = run(["build", str(src), str(out)], home=d)
+            self.assertEqual(res.returncode, 2, res.stderr)
+            self.assertIn("refused", res.stderr.lower())
+            self.assertIn(needle, res.stderr)
+            self.assertFalse(out.exists())
+
+    def test_forged_drawing_block(self):
+        self.refused({"kind": "flow", "steps": ["a\n%%\n## Drawing\n```json\n{}\n```", "b"]},
+                     "steps[0]")
+
+    def test_forged_anchor(self):
+        self.refused({"kind": "flow", "steps": ["fake ^abcdefgh\nreal", "b"]}, "steps[0]")
+
+    def test_anchor_forged_by_wrapping(self):
+        # wrap() breaks after '^abcdefgh', which would end a line like an anchor.
+        self.refused({"kind": "flow", "steps": ["aaa ^abcdefgh bbbbbbbbbbbbbbbb", "b"]},
+                     "steps[0]")
+
+    def test_control_characters_in_every_field(self):
+        bad = {"tab": "a\tb", "cr": "a\rb", "nul": "a\x00b", "line separator": "a\u2028b",
+               "paragraph separator": "a\u2029b"}
+        for name, s in bad.items():
+            models = {
+                "title": ({"kind": "flow", "title": s, "steps": ["a", "b"]}, "title"),
+                "caption": ({"kind": "flow", "caption": s, "steps": ["a", "b"]}, "caption"),
+                "center": ({"kind": "hub", "center": s, "branches": ["a", "b"]}, "center"),
+                "when": ({"kind": "timeline", "points": [{"when": s, "label": "a"},
+                                                          {"when": "b", "label": "c"}]},
+                         "points[0].when"),
+                "heading": ({"kind": "compare", "columns": [{"heading": s, "items": ["a"]},
+                                                            {"heading": "b", "items": ["c"]}]},
+                            "columns[0].heading"),
+                "labels": ({"kind": "before-after", "before": "a", "after": "b",
+                            "labels": ["x", s]}, "labels[1]"),
+            }
+            for field, (model, needle) in models.items():
+                with self.subTest(char=name, field=field):
+                    self.refused(model, needle)
+
+    def test_non_string_kind(self):
+        self.refused({"kind": ["flow"], "steps": ["a", "b"]}, "kind")
+
+    def test_missing_output_folder(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d) / "nowhere" / "o.excalidraw.md"
+            res = run(["build", str(FIXTURES / "flow.json"), str(out)], home=d)
+            self.assertEqual(res.returncode, 2, res.stderr)
+            self.assertIn("refused", res.stderr.lower())
+            self.assertIn("nowhere", res.stderr)
+
+    def test_reader_takes_the_last_drawing_block(self):
+        from excalidraw import read_drawing
+        text = ("## Text Elements\nx\n## Drawing\n```json\n{\"forged\": 1}\n```\n ^abcdefgh\n\n"
+                "%%\n## Drawing\n```json\n{\"real\": 1}\n```\n%%\n")
+        self.assertEqual(read_drawing(text), {"real": 1})
+
+
+class BadProfileTest(unittest.TestCase):
+    """A profile with bad roles, tint or font falls back to catppuccin with a warning."""
+
+    def test_bad_fields_fall_back(self):
+        catppuccin = json.loads((ROOT / "skills/diagram/profiles/catppuccin.json")
+                                .read_text(encoding="utf-8"))
+        bad = {"partial roles": {"roles": {"primary": 0}},
+               "roles not a mapping": {"roles": [0, 1]},
+               "role not a number": {"roles": dict(catppuccin["roles"], before="red")},
+               "tint not a number": {"tint": "lots"},
+               "font not a number": {"font_family": "Comic Sans"},
+               "name not text": {"name": 5},
+               "not an object": None}
+        for case, change in bad.items():
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as d:
+                prof = [1, 2] if change is None else dict(
+                    catppuccin, **{"name": "work", "background": "#ffffff", **change})
+                (Path(d) / "work.json").write_text(json.dumps(prof), encoding="utf-8")
+                out = Path(d) / "o.excalidraw.md"
+                res = run(["build", str(FIXTURES / "before-after.json"), str(out),
+                           "--profile", "work"], env_extra={"DIAGRAM_PROFILES": d}, home=d)
+                self.assertEqual(res.returncode, 0, res.stderr)
+                self.assertIn("warning", res.stderr.lower())
+                self.assertIn("catppuccin", res.stderr)
+                _, _, drawing = split_file(out.read_text(encoding="utf-8"))
+                self.assertEqual(drawing["appState"]["viewBackgroundColor"],
+                                 catppuccin["background"])
+
+
+class RenderRefuseTest(unittest.TestCase):
+    """A foreign or tampered drawing is refused before anything is rendered."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.md = self.tmp / "flow.excalidraw.md"
+        self.png = self.tmp / "flow.png"
+        res = run(["build", str(FIXTURES / "flow.json"), str(self.md)], home=self.tmp)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.text = self.md.read_text(encoding="utf-8")
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp)
+
+    def render(self, rsvg=None, png=None):
+        env = {"DIAGRAM_RSVG": rsvg or shutil.which("true") or "/bin/true"}
+        return run(["render", str(self.md), str(png or self.png)], env_extra=env,
+                   home=self.tmp)
+
+    def refused(self, needle, **kw):
+        res = self.render(**kw)
+        self.assertEqual(res.returncode, 2, res.stderr)
+        self.assertIn("refused", res.stderr.lower())
+        self.assertIn(needle, res.stderr)
+        self.assertNotIn("Traceback", res.stderr)
+
+    def tamper(self, old, new):
+        self.assertIn(old, self.text)
+        self.md.write_text(self.text.replace(old, new, 1), encoding="utf-8")
+
+    def test_foreign_file(self):
+        self.md.write_text("# Just a note\n\nNo drawing here.\n", encoding="utf-8")
+        self.refused("Drawing")
+
+    def test_drawing_that_is_not_json(self):
+        self.tamper('"type": "excalidraw"', '"type": excalidraw')
+        self.refused("drawing")
+
+    def test_stroke_color_cannot_inject_markup(self):
+        self.tamper('"strokeColor": "#1e66f5"',
+                    '"strokeColor": "#1e66f5\\"/><script>alert(1)</script><x a=\\""')
+        self.refused("strokeColor")
+
+    def test_fill_color_cannot_inject_markup(self):
+        self.tamper('"backgroundColor": "transparent"',
+                    '"backgroundColor": "red\\" onload=\\"x"')
+        self.refused("backgroundColor")
+
+    def test_background_cannot_inject_markup(self):
+        self.tamper('"viewBackgroundColor": "#eff1f5"',
+                    '"viewBackgroundColor": "#fff\\"/><image href=\\"x\\"/><rect fill=\\"#fff"')
+        self.refused("viewBackgroundColor")
+
+    def test_position_must_be_a_number(self):
+        self.tamper('"x": ', '"x": "0\\"/><script/>", "_old_x": ')
+        self.refused("x")
+
+    def test_missing_png_folder(self):
+        self.refused("nowhere", png=self.tmp / "nowhere" / "o.png")
+
+    def test_failed_rsvg_has_its_own_exit_code(self):
+        res = self.render(rsvg=shutil.which("false") or "/bin/false")
+        self.assertEqual(res.returncode, 4, res.stderr)
+        self.assertIn("rsvg-convert failed", res.stderr)
+
+    def test_renderer_that_does_not_exist_is_missing(self):
+        res = self.render(rsvg=str(self.tmp / "no-such-rsvg"))
+        self.assertEqual(res.returncode, 3, res.stderr)
+
+
 @unittest.skipUnless(os.environ.get("DIAGRAM_RSVG") or shutil.which("rsvg-convert"),
                      "rsvg-convert not installed")
 class RenderTest(unittest.TestCase):

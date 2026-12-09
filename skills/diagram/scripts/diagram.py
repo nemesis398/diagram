@@ -4,7 +4,8 @@
   diagram.py build MODEL.json OUT.excalidraw.md [--profile NAME]
   diagram.py render IN.excalidraw.md OUT.png [--scale 2]
 
-Exit codes: 0 done, 2 the model or profile is refused, 3 no renderer found.
+Exit codes: 0 done, 2 the model, the output path or the drawing is refused,
+3 no renderer found, 4 rsvg-convert ran and failed.
 Python 3.10 or later, standard library only.
 """
 
@@ -13,6 +14,7 @@ import json
 import os
 import re
 import sys
+import unicodedata
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -39,12 +41,29 @@ def warn(msg):
 
 # --- the model ---------------------------------------------------------------
 
+# A caret after a space starts an anchor in the "## Text Elements" section;
+# wrap() can put a line break after it, so a label could forge one.
+CARET = re.compile(r"(?:^|\s)\^")
+
+
+def unsafe(v):
+    """Name what in v could forge a line of the file, or return None."""
+    for ch in v:
+        if unicodedata.category(ch) in ("Cc", "Zl", "Zp"):
+            return f"a line break or control character (U+{ord(ch):04X})"
+    if CARET.search(v):
+        return "a '^' after a space, which reads as an anchor"
+    return None
+
+
 def validate(m):
     errs = []
 
     def text(path, v, limit):
         if not isinstance(v, str) or not v.strip():
             errs.append(f"{path}: must be non-empty text")
+        elif unsafe(v):
+            errs.append(f"{path}: holds {unsafe(v)}; write it as one plain line")
         elif len(v) > limit:
             errs.append(f"{path}: {len(v)} characters, the limit is {limit}; shorten it "
                         "or split the diagram")
@@ -59,8 +78,8 @@ def validate(m):
     if not isinstance(m, dict):
         raise Refused("the model must be a JSON object")
     kind = m.get("kind", "flow")
-    if kind not in layout.KINDS:
-        raise Refused(f"kind: '{kind}' is not one of {', '.join(layout.KINDS)}")
+    if not isinstance(kind, str) or kind not in layout.KINDS:
+        raise Refused(f"kind: {json.dumps(kind)} is not one of {', '.join(layout.KINDS)}")
     for key in ("title", "caption"):
         if key in m:
             text(key, m[key], LIMITS[key])
@@ -137,15 +156,42 @@ def load_profile(name):
         return base
     try:
         prof = json.loads(path.read_text(encoding="utf-8"))
-        colors = [prof[k] for k in ("background", "text", "muted", "line")] + prof["accents"]
-        if len(prof["accents"]) < 6 or not all(
-                isinstance(c, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", c) for c in colors):
-            raise ValueError("needs background, text, muted, line and six or more "
-                             "accents as #rrggbb")
+        check_profile(prof, base)
     except (OSError, ValueError, KeyError, TypeError) as exc:
         warn(f"profile '{name}' at {path} is unusable ({exc}); using {DEFAULT_PROFILE} instead")
         return base
     return {**base, **prof}
+
+
+def _number(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def check_profile(prof, base):
+    """Raise ValueError naming the first field of prof the builder cannot use."""
+    if not isinstance(prof, dict):
+        raise ValueError("a profile is a JSON object")
+    colors = [prof[k] for k in ("background", "text", "muted", "line")] + prof["accents"]
+    if len(prof["accents"]) < 6 or not all(
+            isinstance(c, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", c) for c in colors):
+        raise ValueError("needs background, text, muted, line and six or more "
+                         "accents as #rrggbb")
+    if not isinstance(prof.get("name", ""), str):
+        raise ValueError("name must be text")
+    roles = prof.get("roles", base["roles"])
+    if not isinstance(roles, dict) or not all(
+            isinstance(roles.get(k), int) and not isinstance(roles.get(k), bool)
+            and roles[k] >= 0 for k in base["roles"]):
+        raise ValueError(f"roles needs {', '.join(base['roles'])}, each an accent number")
+    tint = prof.get("tint", base["tint"])
+    if not _number(tint) or not 0 <= tint <= 1:
+        raise ValueError("tint must be a number from 0 to 1")
+    font = prof.get("font_family", base["font_family"])
+    if not isinstance(font, int) or isinstance(font, bool) or font < 1:
+        raise ValueError("font_family must be an Excalidraw font number")
+    rough = prof.get("roughness", 0)
+    if not isinstance(rough, int) or isinstance(rough, bool) or not 0 <= rough <= 2:
+        raise ValueError("roughness must be 0, 1 or 2")
 
 
 # --- commands ----------------------------------------------------------------
@@ -156,23 +202,36 @@ def build(args):
     except (OSError, ValueError) as exc:
         raise Refused(f"model: cannot read {args.model}: {exc}") from exc
     kind = validate(model)
-    profile = load_profile(args.profile)
-    scene = Scene(profile, salt=json.dumps(model, sort_keys=True) + profile["name"])
-    layout.place(scene, {**model, "kind": kind}, profile)
     out = Path(args.out)
     if not out.name.endswith(".excalidraw.md"):
         raise Refused("out: the file name must end in .excalidraw.md")
-    out.write_text(to_markdown(scene), encoding="utf-8")
+    if not out.parent.is_dir():
+        raise Refused(f"out: the folder {out.parent} does not exist; create it first")
+    profile = load_profile(args.profile)
+    scene = Scene(profile, salt=json.dumps(model, sort_keys=True) + profile["name"])
+    layout.place(scene, {**model, "kind": kind}, profile)
+    try:
+        out.write_text(to_markdown(scene), encoding="utf-8")
+    except OSError as exc:
+        raise Refused(f"out: cannot write {out}: {exc}") from exc
     print(out)
 
 
 def render(args):
     import render as r
+    png = Path(args.png)
+    if not png.parent.is_dir():
+        raise Refused(f"png: the folder {png.parent} does not exist; create it first")
     try:
-        lines = r.render(Path(args.drawing), Path(args.png), args.scale)
+        lines = r.render(Path(args.drawing), png, args.scale)
+    except r.BadDrawing as exc:
+        raise Refused(f"drawing: {args.drawing}: {exc}") from exc
     except r.NoRenderer as exc:
         print(str(exc), file=sys.stderr)
         sys.exit(3)
+    except r.RenderFailed as exc:
+        print(str(exc), file=sys.stderr)
+        sys.exit(4)
     for line in lines:
         print(line, file=sys.stderr)
     print(args.png)

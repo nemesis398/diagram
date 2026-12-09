@@ -8,6 +8,7 @@ colors and text are the ones Obsidian loads.
 
 import math
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -25,7 +26,81 @@ HINT = ("rsvg-convert not found. Install librsvg (NixOS: nix shell nixpkgs#librs
 
 
 class NoRenderer(Exception):
-    pass
+    """rsvg-convert is not there."""
+
+
+class RenderFailed(Exception):
+    """rsvg-convert ran and failed."""
+
+
+class BadDrawing(ValueError):
+    """The file is not a drawing this renderer can draw safely."""
+
+
+# Every value that goes into an SVG attribute unquoted by escape() is checked:
+# colors against this pattern (no quote, '<' or '&' can pass), numbers as numbers.
+COLOR = re.compile(r"#[0-9a-fA-F]{3,8}|[a-zA-Z]{1,30}|(?:rgba?|hsla?)\([0-9.,%\s]*\)")
+
+
+def _num(v):
+    return (isinstance(v, (int, float)) and not isinstance(v, bool)
+            and math.isfinite(v))
+
+
+def _color(v, where):
+    if not isinstance(v, str) or not COLOR.fullmatch(v):
+        raise BadDrawing(f"{where} is not a color: {str(v)[:40]!r}")
+    return v
+
+
+def _validate(e, i):
+    if not isinstance(e, dict) or not isinstance(e.get("type"), str):
+        raise BadDrawing(f"element {i} is not an Excalidraw element")
+    where = f"element {i} ({e['type']})"
+    for k in ("x", "y", "width", "height"):
+        if not _num(e.get(k)):
+            raise BadDrawing(f"{where}: {k} is not a number")
+    if e["type"] not in ("rectangle", "ellipse", "diamond", "arrow", "line", "text"):
+        return
+    _color(e.get("strokeColor"), f"{where}: strokeColor")
+    _color(e.get("backgroundColor"), f"{where}: backgroundColor")
+    if not _num(e.get("strokeWidth")):
+        raise BadDrawing(f"{where}: strokeWidth is not a number")
+    if e["type"] in ("arrow", "line"):
+        pts = e.get("points")
+        if not isinstance(pts, list) or len(pts) < 2 or not all(
+                isinstance(p, list) and len(p) == 2 and all(map(_num, p)) for p in pts):
+            raise BadDrawing(f"{where}: points must be two or more [x, y] numbers")
+    if e["type"] == "text":
+        if not isinstance(e.get("text"), str):
+            raise BadDrawing(f"{where}: text is not text")
+        if not _num(e.get("fontSize")) or e["fontSize"] <= 0:
+            raise BadDrawing(f"{where}: fontSize is not a positive number")
+        if not _num(e.get("lineHeight", LINE_HEIGHT)):
+            raise BadDrawing(f"{where}: lineHeight is not a number")
+        if e.get("textAlign", "left") not in ("left", "center", "right"):
+            raise BadDrawing(f"{where}: textAlign is not left, center or right")
+        if not isinstance(e.get("fontFamily", 2), int):
+            raise BadDrawing(f"{where}: fontFamily is not a number")
+        if e.get("containerId") is not None and not isinstance(e["containerId"], str):
+            raise BadDrawing(f"{where}: containerId is not text")
+
+
+def validate(drawing):
+    """Raise BadDrawing unless every value to_svg and check use is safe and typed."""
+    if not isinstance(drawing, dict) or not isinstance(drawing.get("elements"), list):
+        raise BadDrawing("the drawing has no list of elements")
+    els = [e for e in drawing["elements"] if not (isinstance(e, dict) and e.get("isDeleted"))]
+    if not els:
+        raise BadDrawing("the drawing has no elements")
+    for i, e in enumerate(els):
+        _validate(e, i)
+        if not isinstance(e.get("id", ""), str):
+            raise BadDrawing(f"element {i}: id is not text")
+    app = drawing.get("appState", {})
+    if not isinstance(app, dict):
+        raise BadDrawing("appState is not an object")
+    _color(app.get("viewBackgroundColor", "#ffffff"), "appState.viewBackgroundColor")
 
 
 def _radius(e):
@@ -155,13 +230,29 @@ def find_rsvg():
 
 
 def render(md_path, png_path, scale=2.0):
-    drawing = read_drawing(Path(md_path).read_text(encoding="utf-8"))
+    """Render md_path to png_path and return the layout check's lines.
+
+    Raises BadDrawing for a file that is not a drawing this module can draw,
+    NoRenderer when rsvg-convert is missing, RenderFailed when it fails.
+    """
+    try:
+        drawing = read_drawing(Path(md_path).read_text(encoding="utf-8"))
+    except OSError as exc:
+        raise BadDrawing(f"cannot read it ({exc})") from exc
+    except ValueError as exc:
+        raise BadDrawing(str(exc)) from exc
+    validate(drawing)
+    svg_text = to_svg(drawing)
     exe = find_rsvg()
     with tempfile.TemporaryDirectory() as tmp:
         svg = Path(tmp) / "drawing.svg"
-        svg.write_text(to_svg(drawing), encoding="utf-8")
-        res = subprocess.run([exe, "-z", str(scale), "-o", str(png_path), str(svg)],
-                             capture_output=True, text=True, check=False)
+        svg.write_text(svg_text, encoding="utf-8")
+        try:
+            res = subprocess.run([exe, "-z", str(scale), "-o", str(png_path), str(svg)],
+                                 capture_output=True, text=True, check=False)
+        except OSError as exc:
+            raise NoRenderer(f"cannot run {exe} ({exc}). {HINT}") from exc
     if res.returncode != 0:
-        raise NoRenderer(f"rsvg-convert failed: {res.stderr.strip()}")
+        raise RenderFailed(f"rsvg-convert failed (exit {res.returncode}): "
+                           f"{res.stderr.strip() or 'no message'}")
     return check(drawing)
