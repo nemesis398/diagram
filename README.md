@@ -1,8 +1,14 @@
 # diagram
 
-A skill for Claude Code that draws one idea per diagram as an Excalidraw file
-the Obsidian Excalidraw plugin opens, and renders and looks at every diagram
-before it reports it done.
+A skill for [Claude Code](https://claude.com/claude-code) that draws one idea as an [Excalidraw](https://excalidraw.com) file for [Obsidian](https://obsidian.md), and looks at the result before it's called done.
+
+![A diagram called "One vault, many readers": a notes vault in the middle, with five readers around it](docs/hub.webp)
+
+## Why
+
+A drawing in a note should stay a drawing that you can move around by hand. A picture from a model can't be edited, and a Mermaid block decides the layout on its own. An Excalidraw file opens in Obsidian like any other drawing.
+
+The second reason is that a model doesn't see what it draws. Labels run out of their boxes and arrows cross the text. So the skill renders every drawing, measures it, and Claude looks at the picture and fixes it first.
 
 ## What it does
 
@@ -15,9 +21,21 @@ before it reports it done.
   that overflows its shape and every overlap. Claude looks at the PNG and
   fixes the model until the diagram reads cleanly.
 
-Six kinds cover the shapes an idea usually has: `flow`, `stack`, `hub`,
-`timeline`, `compare` and `before-after`. Labels are capped at 40 characters;
+Labels are capped at 40 characters;
 a longer label is refused, never shrunk.
+
+## The six kinds
+
+| | |
+| --- | --- |
+| ![flow: how a change reaches production, in five steps](docs/flow.webp) | ![stack: what a web request passes through, in four layers](docs/stack.webp) |
+| `flow`: steps in their order | `stack`: layers on top of each other |
+| ![compare: three places to keep a secret, side by side](docs/compare.webp) | ![before-after: a notes vault before and after a cleanup](docs/before-after.webp) |
+| `compare`: options side by side | `before-after`: what a change did |
+| ![timeline: a release week with four dates](docs/timeline.webp) | ![hub: a notes vault and its five readers](docs/hub.webp) |
+| `timeline`: what happens when | `hub`: one thing and what hangs on it |
+
+The skill's own renderer drew all six.
 
 ## Install
 
